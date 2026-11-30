@@ -3448,6 +3448,19 @@
   </div>
 </div>
 
+<!-- 지난 주 영원의 회랑 결과 모달 -->
+<div class="modal-bg" id="corridorPrevResultsBg" onclick="if(event.target.id==='corridorPrevResultsBg')closeCorridorPrevResults()">
+  <div class="modal" style="width:680px;max-width:94vw;">
+    <div class="modal-head">
+      📜 지난 주 영원의 회랑 결과
+      <span class="modal-close" onclick="closeCorridorPrevResults()">[ 닫기 ]</span>
+    </div>
+    <div style="padding:14px;background:#160820;color:#fff;max-height:70vh;overflow-y:auto;">
+      <div id="corridorPrevResultsBody" style="font-size:12px;">불러오는 중...</div>
+    </div>
+  </div>
+</div>
+
 <!-- 정령의 축복 보전 모달 (수행 패배 시) -->
 <div class="modal-bg" id="spiritRestoreBg" onclick="if(event.target.id==='spiritRestoreBg')closeSpiritRestore()">
   <div class="modal" style="width:420px;max-width:94vw;">
@@ -18500,6 +18513,77 @@ GAME.corridor = {
 };
 
 // ─── 진입 (로비) ──────────────────────────────────────────────────
+// ─── 지난 주 영원의 회랑 결과 모달 ───
+async function openCorridorPrevResults(){
+  const bg = $('corridorPrevResultsBg');
+  const body = $('corridorPrevResultsBody');
+  if (!bg || !body) return;
+  if (!sb){ toast('오프라인 상태 — 클라우드 연결 필요'); return; }
+  bg.classList.add('on');
+  body.innerHTML = '<div style="text-align:center;color:#999;padding:30px;">불러오는 중...</div>';
+  let list;
+  try {
+    const { data, error } = await sb.rpc('eternal_corridor_prev_week_results');
+    if (error) throw error;
+    list = Array.isArray(data) ? data : [];
+  } catch(e){
+    body.innerHTML = `<div style="text-align:center;color:#ff7e7e;padding:30px;">조회 실패: ${(e.message || String(e))}</div>`;
+    console.warn('[corridor_prev_week_results]', e);
+    return;
+  }
+  if (!list.length){
+    body.innerHTML = '<div style="text-align:center;color:#999;padding:30px;">아직 지난 주 정산 기록이 없습니다.</div>';
+    return;
+  }
+  const myName = (GAME.player && GAME.player.name) || '';
+  const wsMs = Number(list[0].week_start);
+  const wsDate = new Date(wsMs);
+  const nextWs = new Date(wsMs + 7 * 86400000);
+  const _fmt = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const season = `${_fmt(wsDate)} ~ ${_fmt(nextWs)}`;
+  const rows = list.map(r => {
+    const isMe = r.nickname === myName;
+    const rankColor = r.final_rank === 1 ? '#ffd700'
+                    : r.final_rank === 2 ? '#c0c0c0'
+                    : r.final_rank === 3 ? '#cd7f32'
+                    : '#aaa';
+    const rankIcon = r.final_rank === 1 ? '🥇'
+                   : r.final_rank === 2 ? '🥈'
+                   : r.final_rank === 3 ? '🥉' : '';
+    const rewardParts = [];
+    if (r.spirit_paid > 0) rewardParts.push(`🌿${r.spirit_paid}`);
+    if (r.gold_paid > 0)   rewardParts.push(`💰${(r.gold_paid|0).toLocaleString()}G`);
+    const reward = rewardParts.length ? rewardParts.join(' · ') : '<span style="color:#666;">-</span>';
+    const nickEsc = String(r.nickname||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    return `<tr style="${isMe?'background:#3a1a6b;font-weight:bold;':''}border-bottom:1px solid #2a1a4b;">
+      <td style="padding:6px 8px;color:${rankColor};font-weight:bold;white-space:nowrap;">${rankIcon} ${r.final_rank||'-'}</td>
+      <td style="padding:6px 8px;${isMe?'color:#ffd700;':''}">${nickEsc}${isMe?' <span style="color:#ffd700;font-size:10px;">(나)</span>':''}</td>
+      <td style="padding:6px 8px;text-align:center;">${r.final_score}</td>
+      <td style="padding:6px 8px;text-align:center;color:#888;">${r.final_wins}승 ${r.final_losses}패</td>
+      <td style="padding:6px 8px;text-align:right;color:#ffb84d;white-space:nowrap;">${reward}</td>
+    </tr>`;
+  }).join('');
+  body.innerHTML = `
+    <div style="color:#ffd700;font-weight:bold;margin-bottom:8px;font-size:13px;">📅 시즌: ${season} · 총 ${list.length}명 참여</div>
+    <table style="width:100%;border-collapse:collapse;color:#fff;font-size:12px;">
+      <thead>
+        <tr style="background:#5a1a6b;">
+          <th style="padding:8px;text-align:left;">순위</th>
+          <th style="padding:8px;text-align:left;">닉네임</th>
+          <th style="padding:8px;text-align:center;">승점</th>
+          <th style="padding:8px;text-align:center;">승-패</th>
+          <th style="padding:8px;text-align:right;">보상</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div style="margin-top:10px;font-size:10px;color:#888;text-align:center;">※ 가장 최근 정산된 주차 전체 랭킹입니다.</div>`;
+}
+function closeCorridorPrevResults(){
+  const bg = $('corridorPrevResultsBg');
+  if (bg) bg.classList.remove('on');
+}
+
 function openCorridor(){
   const p = GAME.player;
   if (!p) return;
@@ -18786,6 +18870,7 @@ function renderCorridorLobby(){
           📦 지난 주 보상 수령 (${rewardParts.join(' + ')}) <span style="font-size:10px;font-weight:normal;color:#5a2d00;">· ${daysLeft}일 후 소멸</span>
         </button>`;
     }
+    const prevBtn = `<button onclick="openCorridorPrevResults()" style="padding:10px 20px;background:linear-gradient(180deg,#5a4a8b,#2a1a4b);color:#fff;border:0;border-radius:4px;font-weight:bold;cursor:pointer;font-size:13px;">📜 지난 주 결과</button>`;
     if (!reg){
       const regBtnLabel = _corridorRegisterCost() === 0 ? '🌀 회랑 입장 (무료)' : `🌀 회랑 입장 (${CORRIDOR_REREGISTER_COST_SPIRIT}축복 소모)`;
       actEl.innerHTML = `
@@ -18793,6 +18878,7 @@ function renderCorridorLobby(){
         <button onclick="openCorridorRegister(false)" style="padding:10px 24px;background:linear-gradient(180deg,#ffd700,#b8860b);color:#3a1a00;border:0;border-radius:4px;font-weight:bold;cursor:pointer;font-size:13px;">
           ${regBtnLabel}
         </button>
+        ${prevBtn}
         <button class="btn-back" onclick="refreshCorridorLobby(true)" style="padding:10px 20px;" title="30초 캐시 무시하고 즉시 최신 상태 조회">🔄 새로고침</button>`;
     } else {
       actEl.innerHTML = `
@@ -18800,6 +18886,7 @@ function renderCorridorLobby(){
         <button onclick="openCorridorRegister(true)" style="padding:10px 24px;background:linear-gradient(180deg,#a335ee,#5a1a6b);color:#fff;border:0;border-radius:4px;font-weight:bold;cursor:pointer;font-size:13px;">
           ✏ 덱 수정 (${reg.free_edit_available ? '무료' : '1축복'})
         </button>
+        ${prevBtn}
         <button class="btn-back" onclick="refreshCorridorLobby(true)" style="padding:10px 20px;" title="30초 캐시 무시하고 즉시 최신 상태 조회">🔄 새로고침</button>`;
     }
   }
