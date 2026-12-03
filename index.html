@@ -7831,7 +7831,7 @@ function claimWeeklyQuest(id){
 // 일일/주간 각 1회 무료 · 이후 ✨ 여신의 축복 1개로 추가 갱신 가능
 // 수령 완료(claimed) 슬롯 · 고정 「일일 완주」(dq_daily_all) 슬롯은 갱신 불가
 const QUEST_REROLL_COST_BLESS = 1;   // 유료 리롤 비용 (여신의 축복)
-function rerollDailyQuest(id){
+async function rerollDailyQuest(id){
   const p = GAME.player;
   if (!p || !p.dailyQuests) return;
   if (id === DAILY_QUEST_FIXED.id){ try{ toast('고정 「일일 완주」 퀘스트는 갱신할 수 없습니다.'); }catch(e){} return; }
@@ -7846,7 +7846,18 @@ function rerollDailyQuest(id){
       return;
     }
     if (!confirm(`무료 갱신을 이미 사용했습니다.\n✨ 여신의 축복 ${need}개를 사용해 이 퀘스트를 갱신할까요?`)) return;
-    p.blessing = Math.max(0, (p.blessing||0) - need);
+    // 서버 RPC 로 축복 차감 (보호 필드 trigger 통과)
+    if (!sb){ toast('오프라인 상태 — 축복 소모 불가'); return; }
+    try {
+      const { data, error } = await sb.rpc('consume_blessing', { p_amount: need, p_reason: 'quest_reroll_daily' });
+      if (error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      p.blessing = row ? row.blessing_after : Math.max(0, (p.blessing||0) - need);
+    } catch(e){
+      toast('축복 차감 실패: ' + (e.message || e));
+      console.warn('[consume_blessing daily]', e);
+      return;
+    }
     try { bumpTitleCounter('total_blessing_spent', need); } catch(e){}
   }
   const newSlot = _rollReplacementQuestSlot(p, 'daily', id);
@@ -7859,7 +7870,7 @@ function rerollDailyQuest(id){
   try { renderQuests(); renderSheet(); } catch(e){}
   saveGame();
 }
-function rerollWeeklyQuest(id){
+async function rerollWeeklyQuest(id){
   const p = GAME.player;
   if (!p || !p.weeklyQuests) return;
   const slot = p.weeklyQuests.slots.find(s => s.id === id);
@@ -7873,7 +7884,18 @@ function rerollWeeklyQuest(id){
       return;
     }
     if (!confirm(`이번 주 무료 갱신을 이미 사용했습니다.\n✨ 여신의 축복 ${need}개를 사용해 이 퀘스트를 갱신할까요?`)) return;
-    p.blessing = Math.max(0, (p.blessing||0) - need);
+    // 서버 RPC 로 축복 차감 (보호 필드 trigger 통과)
+    if (!sb){ toast('오프라인 상태 — 축복 소모 불가'); return; }
+    try {
+      const { data, error } = await sb.rpc('consume_blessing', { p_amount: need, p_reason: 'quest_reroll_weekly' });
+      if (error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      p.blessing = row ? row.blessing_after : Math.max(0, (p.blessing||0) - need);
+    } catch(e){
+      toast('축복 차감 실패: ' + (e.message || e));
+      console.warn('[consume_blessing weekly]', e);
+      return;
+    }
     try { bumpTitleCounter('total_blessing_spent', need); } catch(e){}
   }
   const newSlot = _rollReplacementQuestSlot(p, 'weekly', id);
@@ -9292,7 +9314,16 @@ async function requestRaidManualReset(){
       toast('초기화 실패: ' + (error.message || '서버 오류'));
       return;
     }
-    p.blessing = Math.max(0, (p.blessing||0) - cost);
+    // 서버 RPC 로 축복 차감 (보호 필드 trigger 통과)
+    try {
+      const { data: bdata, error: berror } = await sb.rpc('consume_blessing', { p_amount: cost, p_reason: 'raid_manual_reset' });
+      if (berror) throw berror;
+      const row = Array.isArray(bdata) ? bdata[0] : bdata;
+      p.blessing = row ? row.blessing_after : Math.max(0, (p.blessing||0) - cost);
+    } catch(e){
+      console.warn('[consume_blessing raid_reset]', e);
+      toast('축복 차감 실패: ' + (e.message || e) + ' (초기화는 완료됨)');
+    }
     try { bumpTitleCounter('total_blessing_spent', cost); } catch(e){}
     // 오늘 이 공격대 초기화 완료 기록 (일 1회 제한)
     p.raidManualResetHistory[raidKey] = todayKey;
@@ -18385,19 +18416,21 @@ async function checkWeeklyRankingClaimStatus(){
     const row = Array.isArray(data) ? data[0] : data;
     const rank = row ? (row.rank|0) : 0;
     const alreadyClaimed = !!(row && row.already_claimed);
-    if (alreadyClaimed || rank < 1){
-      // 이미 수령 or 랭킹 등재 없음 → 로컬 캐시 갱신, 배너 숨김
+    if (alreadyClaimed){
+      // ✔ 확정 수령 → 로컬 캐시 갱신 (재조회 방지)
       p.dojo.lastWeeklyRewardPaid = prevWs;
       try { saveGame(); } catch(e){}
       cloudSaveNow().catch(()=>{});
       return;
     }
+    if (rank < 1){
+      // ⚠ 랭크 없음 — KST 06:00 경계 접속 유저가 "전전주 참여 없음" 으로 잘못 마킹되어
+      //    "지난주 보상 미수령" 상태로 고정되는 버그 방지. 마킹하지 않고 다음 접속 시 재조회.
+      return;
+    }
     const tier = TOWER_WEEKLY_RANK_REWARDS.find(t => rank >= t.min && rank <= t.max);
     if (!tier){
-      // 시상 대상 순위 아님 (TOP 3 밖) → 로컬 캐시 갱신, 배너 숨김
-      p.dojo.lastWeeklyRewardPaid = prevWs;
-      try { saveGame(); } catch(e){}
-      cloudSaveNow().catch(()=>{});
+      // TOP3 밖 → 수령 대상 아님. 마킹하지 않고 다음 접속 시 재조회 (비용 미미 · 안전 우선)
       return;
     }
     // 미수령 시상 존재 → 배너 노출 · 버튼 상태 초기화 (이전 세션의 '수령 중...' 잔재 방지)
@@ -18444,8 +18477,10 @@ async function claimWeeklyRankingReward(){
     const row = Array.isArray(data) ? data[0] : data;
     const rank = row ? (row.rank|0) : 0;
     const wasAlreadyClaimed = !!(row && row.was_already_claimed);
-    // 성공 여부 무관 · lastWeeklyRewardPaid=prevWs 마킹 (재조회 방지)
-    p.dojo.lastWeeklyRewardPaid = prevWs;
+    // 확정 수령 상태만 마킹 (rank 없음 / TOP3 밖은 재조회 유지 — KST 06:00 경계 버그 방지)
+    if (wasAlreadyClaimed){
+      p.dojo.lastWeeklyRewardPaid = prevWs;
+    }
     if (banner) banner.style.display = 'none';
     if (wasAlreadyClaimed){
       resultMsg = '이미 수령한 시상입니다.';
@@ -18460,6 +18495,8 @@ async function claimWeeklyRankingReward(){
         p.spiritBlessing = (p.spiritBlessing|0) + (tier.spirit|0);
         try { bumpTitleCounter('total_gold_earned', tier.gold|0); } catch(e){}
         try { renderSheet(); } catch(e){}
+        // ✔ 성공 수령 → 해당 주차 재수령 차단
+        p.dojo.lastWeeklyRewardPaid = prevWs;
         resultMsg = `🏆 여신의 탑 지난 주 랭킹 시상\n\n순위: ${rank}위\n보상: 🌿 정령의 축복 ${tier.spirit}개 · +${tier.gold.toLocaleString()}G\n\n수령 완료!`;
       }
     }
