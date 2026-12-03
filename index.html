@@ -19136,21 +19136,10 @@ function _corridorApplyPreset(presetId){
   const list = _corridorLoadPresets();
   const preset = list.find(x => x.id === presetId);
   if (!preset){ toast('프리셋 없음'); return; }
-  if (e.mode === 'edit'){
-    // 편집 모드: pool 잠금 · deck 이 현재 pool 의 subset 인지 확인
-    const notInPool = preset.deck.filter(cid => !e.card_pool.includes(cid));
-    if (notInPool.length > 0){
-      alert(`이 프리셋의 덱에 현재 등록 풀에 없는 카드가 있어 편집 모드에서는 적용 불가:\n\n${notInPool.join(', ')}\n\n주간 리셋 후 재등록 시 다시 시도해주세요.`);
-      return;
-    }
-    // deck/stats/atkType 만 적용
-    e.deck = preset.deck.slice();
-    e.alloc_str = preset.allocStr|0; e.alloc_dex = preset.allocDex|0;
-    e.alloc_int = preset.allocInt|0; e.alloc_con = preset.allocCon|0;
-    e.atk_type = preset.atkType || '근접';
-    toast(`✔ 프리셋 적용 (덱·스탯·타입): ${preset.name}`);
+  if (false){
+    // (deprecated) 과거 편집 모드 pool 잠금 분기 — 지금은 편집에서도 풀 변경 가능 → 아래 공통 분기 사용
   } else {
-    // 등록 모드: 전체 적용
+    // 등록·편집 공통: 풀/덱/스탯/타입 전체 적용
     // 영웅/전설/유니크≥2 등 규칙 위반 프리셋 방어
     const heroLegend = preset.pool.filter(cid => {
       const c = CARDS.find(cc => cc.id === cid);
@@ -19290,7 +19279,6 @@ function _corridorPoolUniqueCount(){
 function _corridorPoolAdd(cardId){
   const e = GAME.corridor.editing;
   if (!e) return;
-  if (e.mode === 'edit'){ toast('🔒 편집 모드는 카드 풀 변경 불가'); return; }
   if (e.card_pool.includes(cardId)) return;
   if (e.card_pool.length >= 15){ toast('카드 풀은 최대 15장까지 선택 가능'); return; }
   const chk = _corridorCardAllowed(cardId);
@@ -19309,7 +19297,6 @@ function _corridorPoolAdd(cardId){
 function _corridorPoolRemove(cardId){
   const e = GAME.corridor.editing;
   if (!e) return;
-  if (e.mode === 'edit'){ toast('🔒 편집 모드는 카드 풀 변경 불가'); return; }
   const idx = e.card_pool.indexOf(cardId);
   if (idx < 0) return;
   e.card_pool.splice(idx, 1);
@@ -19431,16 +19418,16 @@ function renderCorridorRegister(){
     const card = cid ? cardById(cid) : null;
     if (card){
       poolSlots.push(_corridorCardBlock(card, {
-        onclick: isEdit ? `toast('🔒 편집 모드: 풀 변경 불가')` : `_corridorPoolRemove('${cid}')`,
-        title: isEdit ? ' [잠금]' : ' [클릭 → 풀에서 제외]',
-        disabled: isEdit,
+        onclick: `_corridorPoolRemove('${cid}')`,
+        title: ' [클릭 → 풀에서 제외]',
+        disabled: false,
       }));
     } else {
       poolSlots.push(_corridorCardBlock(null));
     }
   }
 
-  // ── 인벤 카드 (등록 모드에서만 활성) ──
+  // ── 인벤 카드 (등록 · 편집 모드 모두 활성) ──
   // 카드 제한: 영웅(h)/전설(l) = 사용 불가 · 유니크(u) = 최대 1장
   const uniqueInPool = _corridorPoolUniqueCount();
   const invHtml = invCards.map(c => {
@@ -19449,13 +19436,9 @@ function renderCorridorRegister(){
     const isUnique = c.grade === 'unique';
     const uniqueBlocked = isUnique && !inPool && uniqueInPool >= 1;
     const blockedByRule = isHeroLegend || uniqueBlocked;
-    const disabled = isEdit || blockedByRule;
+    const disabled = blockedByRule;
     let onclick, title, extra;
-    if (isEdit){
-      onclick = `toast('🔒 편집 모드: 풀 변경 불가')`;
-      title = ' [편집 잠금]';
-      extra = '';
-    } else if (isHeroLegend){
+    if (isHeroLegend){
       onclick = `toast('영웅·전설 카드는 회랑에서 사용 불가')`;
       title = ' [🚫 회랑 사용 불가 · 영웅/전설]';
       extra = '<div style="color:#ff5555;font-size:9px;font-weight:bold;">🚫 불가</div>';
@@ -19547,7 +19530,7 @@ function renderCorridorRegister(){
             💾 프리셋
             <span style="font-size:10px;font-weight:normal;color:#888;margin-left:8px;">
               계정에 저장 (클라우드 동기화) · 최대 3개
-              ${isEdit ? '· <b style="color:#ff9b3a;">편집 모드는 덱/스탯/타입만 적용 (풀 잠금)</b>' : ''}
+              ${isEdit ? '· <b style="color:#7eff7e;">편집 모드에서도 풀/덱/스탯/타입 모두 수정 가능</b>' : ''}
             </span>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -19700,6 +19683,7 @@ async function commitCorridorRegistration(){
         p_alloc_con: e.alloc_con,
         p_atk_type: e.atk_type,
         p_deck: e.deck,
+        p_card_pool: e.card_pool,
       });
     } else {
       res = await sb.rpc('eternal_corridor_register', {
